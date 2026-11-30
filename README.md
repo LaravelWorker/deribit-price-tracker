@@ -89,14 +89,25 @@ curl "http://localhost:8000/api/v1/prices/by-date?ticker=btc_usd&date_from=2026-
 
 ## Архитектура
 
-```
-        задачи                задачи
-beat ───────────> redis ───────────> worker ──── цена с биржи ───> Deribit
-                    ^                  │ │
-                    └── буфер цен <────┘ │ перенос из буфера раз в 10 секунд
-                                         v
-                    клиент ──> api ──> PostgreSQL
-```
+### Движение данных
+
+![Beat ставит задачи в очередь Redis, worker берёт цену с Deribit, кладёт её в буфер Redis и отдельной задачей переносит в PostgreSQL, API читает цены из PostgreSQL](docs/architecture/data-flow.svg)
+
+Путь одной цены — шаги 3–7. Цветом выделен буфер и всё, что проходит через него, пунктиром — то, что вне Docker Compose.
+Сбор не обращается к базе, а API не обращается к Redis.
+
+### Простой базы
+
+![Пока PostgreSQL недоступен, цены копятся в буфере Redis, после возвращения базы все накопленные цены записываются](docs/architecture/database-outage.svg)
+
+120 цен — это 60 минут на два тикера. Почему так устроено, описано в разделе
+[Защита от простоя базы](#защита-от-простоя-базы).
+
+### Слои кода
+
+![Зависимости слоёв идут только внутрь: api и worker, infrastructure, application, domain](docs/architecture/code-layers.svg)
+
+Стрелка означает «зависит от», обратных стрелок нет. Прямые обращения верхних слоёв к `domain` не нарисованы.
 
 ```
 src/price_tracker/
@@ -113,6 +124,7 @@ src/price_tracker/
 migrations/            # Alembic
 tests/unit/            # без сети и базы
 tests/integration/     # буфер, репозиторий, сбор, перенос и API на настоящих PostgreSQL и Redis
+docs/architecture/     # схемы
 ```
 
 Зависимости направлены внутрь: `domain` не знает ни о ком, `application` знает только `domain`,
