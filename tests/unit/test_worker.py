@@ -37,6 +37,7 @@ def test_schedule_collects_every_ticker_each_minute(celery_app: Celery) -> None:
         assert entry["task"] in celery_app.tasks
         assert entry["schedule"].minute == set(range(60))
         assert entry["options"]["expires"] < 60
+    assert celery_app.conf.task_time_limit < 60
 
 
 def test_task_collects_requested_ticker(job: AsyncMock) -> None:
@@ -67,6 +68,31 @@ def test_temporary_error_schedules_retry(
         task.run("btc_usd")
 
     retry.assert_called_once_with(exc=error)
+
+
+def test_failing_task_is_attempted_three_times_then_fails(job: AsyncMock) -> None:
+    """Настоящий механизм повторов Celery: первая попытка и две повторные."""
+    error = PriceProviderError("сбой")
+    job.execute.side_effect = error
+    task = CollectPriceTask(job)
+    Celery("test").register_task(task)
+
+    result = task.apply(args=("btc_usd",))
+
+    assert job.execute.await_count == 3
+    assert result.failed()
+    assert result.result is error
+
+
+def test_task_succeeds_when_retry_succeeds(job: AsyncMock) -> None:
+    job.execute.side_effect = [PriceProviderError("сбой"), PriceRecordFactory.btc(100)]
+    task = CollectPriceTask(job)
+    Celery("test").register_task(task)
+
+    result = task.apply(args=("btc_usd",))
+
+    assert job.execute.await_count == 2
+    assert result.successful()
 
 
 def test_unexpected_error_is_not_retried(job: AsyncMock) -> None:

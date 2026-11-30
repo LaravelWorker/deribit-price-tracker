@@ -5,14 +5,12 @@ from collections.abc import AsyncIterator
 from datetime import date
 
 import pytest
-from sqlalchemy import delete, make_url
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from price_tracker.application.pagination import Pagination
 from price_tracker.domain.date_range import DateRange
 from price_tracker.domain.ticker import Ticker
 from price_tracker.infrastructure.database.database import Database
-from price_tracker.infrastructure.database.models import PriceModel
 from price_tracker.infrastructure.database.price_repository import SqlAlchemyPriceRepository
 from tests.fakes import PriceRecordFactory
 
@@ -26,12 +24,9 @@ DAY = date(2026, 11, 30)
 
 
 @pytest.fixture
-async def session() -> AsyncIterator[AsyncSession]:
-    database = Database(make_url(os.environ["TEST_DATABASE_URL"]))
+async def session(database: Database) -> AsyncIterator[AsyncSession]:
     async with database.session() as session:
-        await session.execute(delete(PriceModel))
         yield session
-    await database.dispose()
 
 
 @pytest.fixture
@@ -90,3 +85,19 @@ async def test_date_range_bounds(repository: SqlAlchemyPriceRepository) -> None:
     assert await find(DAY, None) == [first, last, after]
     assert await find(None, DAY) == [before, first, last]
     assert await find(date.min, date.max) == [before, first, last, after]
+
+
+async def test_failed_transaction_saves_nothing(database: Database) -> None:
+    """Сбой после записи откатывает её: повтор задачи не найдёт следов неудачной попытки."""
+
+    async def save_then_fail() -> None:
+        async with database.session() as session:
+            await SqlAlchemyPriceRepository(session).add(PriceRecordFactory.btc(DAY_START))
+            raise RuntimeError("сбой после записи")
+
+    with pytest.raises(RuntimeError):
+        await save_then_fail()
+
+    async with database.session() as session:
+        repository = SqlAlchemyPriceRepository(session)
+        assert await repository.get_all(Ticker.BTC_USD, Pagination()) == []

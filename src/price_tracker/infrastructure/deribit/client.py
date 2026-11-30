@@ -6,7 +6,6 @@ from http import HTTPStatus
 from typing import ClassVar
 
 import aiohttp
-from pydantic import ValidationError
 
 from price_tracker.application.interfaces import PriceProvider
 from price_tracker.domain.exceptions import PriceProviderError
@@ -53,7 +52,10 @@ class DeribitClient(PriceProvider):
         try:
             # parse_float=Decimal: цена не проходит через float и не теряет точность.
             return IndexPriceResponse.model_validate(json.loads(body, parse_float=Decimal))
-        except (json.JSONDecodeError, ValidationError) as error:
+        except (ValueError, ArithmeticError, RecursionError) as error:
+            # ValueError: невалидный JSON, непрошедшая проверку схема (ValidationError — его
+            # подкласс) или слишком длинное число. ArithmeticError: Decimal не вместил
+            # показатель степени. RecursionError: слишком глубокая вложенность.
             raise PriceProviderError(
                 f"Некорректный ответ Deribit: {self._shorten(body)}"
             ) from error

@@ -17,6 +17,8 @@ class CeleryFactory:
     # Меньше минуты: после простоя worker не выполняет накопившиеся задачи,
     # иначе он записал бы пачку одинаковых текущих цен.
     TASK_EXPIRES_SECONDS: ClassVar[int] = 50
+    # Зависшая задача принудительно завершается и не занимает процесс до следующей минуты.
+    TASK_TIME_LIMIT_SECONDS: ClassVar[int] = 50
 
     def __init__(self, settings: Settings) -> None:
         self._settings = settings
@@ -27,7 +29,7 @@ class CeleryFactory:
         celery_app.conf.update(
             timezone="UTC",
             task_ignore_result=True,
-            task_time_limit=self.TASK_EXPIRES_SECONDS,
+            task_time_limit=self.TASK_TIME_LIMIT_SECONDS,
             broker_connection_retry_on_startup=True,
             beat_schedule=self._build_beat_schedule(),
         )

@@ -75,6 +75,21 @@ async def test_sends_ticker_as_index_name() -> None:
         '{"result": {"index_price": null}, "usOut": 1}',
         '{"result": {"index_price": -1}, "usOut": 1}',
         '{"result": {"index_price": NaN}, "usOut": 1}',
+        '{"result": {"index_price": 1e999999999999999999999}, "usOut": 1}',
+        '{"result": {"index_price": 1}, "usOut": ' + "1" * 5000 + "}",
+        "[" * 100_000,
+    ],
+    ids=[
+        "not_json",
+        "array",
+        "empty_object",
+        "no_us_out",
+        "null_price",
+        "negative_price",
+        "nan_price",
+        "exponent_too_large",
+        "integer_too_long",
+        "nesting_too_deep",
     ],
 )
 async def test_malformed_body_raises_provider_error(body: str) -> None:

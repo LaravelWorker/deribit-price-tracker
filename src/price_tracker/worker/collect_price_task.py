@@ -40,6 +40,7 @@ class CollectPriceTask(Task):  # type: ignore[type-arg]
             record = asyncio.run(self._job.execute(Ticker(ticker)))
         except self.RETRYABLE_ERRORS as error:
             raise self.retry(exc=error) from error
+        # «Собрана», а не «сохранена»: если цена на эту секунду уже есть, новая строка не создаётся.
         self._logger.info(
-            "Сохранена цена %s: %s на момент %s", record.ticker, record.price, record.timestamp
+            "Собрана цена %s: %s на момент %s", record.ticker, record.price, record.timestamp
         )
