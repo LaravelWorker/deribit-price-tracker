@@ -7,6 +7,7 @@ from celery.schedules import crontab
 
 from price_tracker.config import Settings
 from price_tracker.domain.ticker import Ticker
+from price_tracker.infrastructure.system_clock import SystemClock
 from price_tracker.worker.collect_price_task import CollectPriceTask
 from price_tracker.worker.price_collection_job import PriceCollectionJob
 
@@ -15,7 +16,7 @@ class CeleryFactory:
     """Создаёт приложение Celery с переданными настройками."""
 
     # Меньше минуты: после простоя worker не выполняет накопившиеся задачи,
-    # иначе он записал бы пачку одинаковых текущих цен.
+    # иначе он засыпал бы биржу запросами, из которых сохранился бы один.
     TASK_EXPIRES_SECONDS: ClassVar[int] = 50
     # Зависшая задача принудительно завершается и не занимает процесс до следующей минуты.
     TASK_TIME_LIMIT_SECONDS: ClassVar[int] = 50
@@ -33,7 +34,8 @@ class CeleryFactory:
             broker_connection_retry_on_startup=True,
             beat_schedule=self._build_beat_schedule(),
         )
-        celery_app.register_task(CollectPriceTask(PriceCollectionJob(self._settings)))
+        job = PriceCollectionJob(self._settings, SystemClock())
+        celery_app.register_task(CollectPriceTask(job))
         return celery_app
 
     def _build_beat_schedule(self) -> dict[str, dict[str, Any]]:

@@ -6,6 +6,7 @@ from celery.exceptions import Retry
 from pydantic import SecretStr
 from sqlalchemy.exc import DBAPIError
 
+from price_tracker.application.price_collector import CollectionResult
 from price_tracker.config import Settings
 from price_tracker.domain.exceptions import PriceProviderError
 from price_tracker.domain.ticker import Ticker
@@ -41,11 +42,23 @@ def test_schedule_collects_every_ticker_each_minute(celery_app: Celery) -> None:
 
 
 def test_task_collects_requested_ticker(job: AsyncMock) -> None:
-    job.execute.return_value = PriceRecordFactory.eth(100)
+    job.execute.return_value = CollectionResult(PriceRecordFactory.eth(100), is_saved=True)
 
     CollectPriceTask(job).run("eth_usd")
 
     job.execute.assert_awaited_once_with(Ticker.ETH_USD)
+
+
+@pytest.mark.parametrize(("is_saved", "message"), [(True, "Сохранена"), (False, "пропущена")])
+def test_log_tells_whether_price_was_saved(
+    job: AsyncMock, caplog: pytest.LogCaptureFixture, is_saved: bool, message: str
+) -> None:
+    job.execute.return_value = CollectionResult(PriceRecordFactory.btc(100), is_saved)
+
+    with caplog.at_level("INFO"):
+        CollectPriceTask(job).run("btc_usd")
+
+    assert message in caplog.text
 
 
 @pytest.mark.parametrize(
@@ -85,14 +98,15 @@ def test_failing_task_is_attempted_three_times_then_fails(job: AsyncMock) -> Non
 
 
 def test_task_succeeds_when_retry_succeeds(job: AsyncMock) -> None:
-    job.execute.side_effect = [PriceProviderError("сбой"), PriceRecordFactory.btc(100)]
+    result = CollectionResult(PriceRecordFactory.btc(100), is_saved=True)
+    job.execute.side_effect = [PriceProviderError("сбой"), result]
     task = CollectPriceTask(job)
     Celery("test").register_task(task)
 
-    result = task.apply(args=("btc_usd",))
+    task_result = task.apply(args=("btc_usd",))
 
     assert job.execute.await_count == 2
-    assert result.successful()
+    assert task_result.successful()
 
 
 def test_unexpected_error_is_not_retried(job: AsyncMock) -> None:

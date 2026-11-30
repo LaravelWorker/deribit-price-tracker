@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 
 from price_tracker.api.app import ApplicationFactory
 from price_tracker.config import Settings
+from price_tracker.domain.collection_minute import CollectionMinute
 from price_tracker.infrastructure.database.database import Database
 from price_tracker.infrastructure.database.price_repository import SqlAlchemyPriceRepository
 from tests.fakes import PriceRecordFactory
@@ -24,7 +25,8 @@ async def saved_timestamps(database: Database) -> list[int]:
     async with database.session() as session:
         repository = SqlAlchemyPriceRepository(session)
         for timestamp in reversed(timestamps):
-            await repository.add(PriceRecordFactory.btc(timestamp, "59295.63"))
+            record = PriceRecordFactory.btc(timestamp, "59295.63")
+            await repository.add(record, CollectionMinute.containing(timestamp))
     return timestamps
 
 

@@ -4,9 +4,18 @@ from abc import ABC, abstractmethod
 from collections.abc import Sequence
 
 from price_tracker.application.pagination import Pagination
+from price_tracker.domain.collection_minute import CollectionMinute
 from price_tracker.domain.date_range import DateRange
 from price_tracker.domain.price_record import PriceRecord
 from price_tracker.domain.ticker import Ticker
+
+
+class Clock(ABC):
+    """Часы сборщика."""
+
+    @abstractmethod
+    def now(self) -> int:
+        """Вернуть текущее время, UNIX timestamp в секундах."""
 
 
 class PriceProvider(ABC):
@@ -21,8 +30,11 @@ class PriceRepository(ABC):
     """Хранилище цен. Списки отсортированы по возрастанию времени."""
 
     @abstractmethod
-    async def add(self, record: PriceRecord) -> None:
-        """Сохранить цену; повторная запись того же момента игнорируется."""
+    async def add(self, record: PriceRecord, minute: CollectionMinute) -> bool:
+        """Сохранить цену, если за эту минуту у тикера её ещё нет.
+
+        Возвращает False, если запись пропущена.
+        """
 
     @abstractmethod
     async def get_all(self, ticker: Ticker, pagination: Pagination) -> Sequence[PriceRecord]:

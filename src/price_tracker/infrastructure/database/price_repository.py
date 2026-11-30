@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from price_tracker.application.interfaces import PriceRepository
 from price_tracker.application.pagination import Pagination
+from price_tracker.domain.collection_minute import CollectionMinute
 from price_tracker.domain.date_range import DateRange
 from price_tracker.domain.price_record import PriceRecord
 from price_tracker.domain.ticker import Ticker
@@ -20,18 +21,22 @@ class SqlAlchemyPriceRepository(PriceRepository):
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
-    async def add(self, record: PriceRecord) -> None:
-        """Сохранить цену; повторная запись того же момента игнорируется."""
+    async def add(self, record: PriceRecord, minute: CollectionMinute) -> bool:
+        """Сохранить цену, если за эту минуту у тикера её ещё нет."""
+        # Проверка и вставка — одна команда: отдельный SELECT пропустил бы две
+        # одновременные задачи. Без указания колонок учитываются оба ограничения.
         statement = (
             insert(PriceModel)
             .values(
                 ticker=record.ticker.value,
                 price=record.price,
                 timestamp=record.timestamp,
+                collection_minute=minute.start_timestamp,
             )
-            .on_conflict_do_nothing(index_elements=["ticker", "timestamp"])
+            .on_conflict_do_nothing()
+            .returning(PriceModel.id)
         )
-        await self._session.execute(statement)
+        return await self._session.scalar(statement) is not None
 
     async def get_all(self, ticker: Ticker, pagination: Pagination) -> Sequence[PriceRecord]:
         """Вернуть сохранённые цены тикера."""

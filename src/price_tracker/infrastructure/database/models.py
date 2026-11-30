@@ -13,14 +13,15 @@ class Base(DeclarativeBase):
 class PriceModel(Base):
     """Строка таблицы цен.
 
-    Уникальность (ticker, timestamp) не даёт записать две цены тикера на одну и ту же
-    секунду, а её индекс обслуживает все запросы: фильтр по тикеру и сортировку по времени.
-    От второй записи в ту же минуту с другой секундой она не защищает.
+    Уникальность (ticker, collection_minute) допускает одну запись на тикер в минуту.
+    Уникальность (ticker, timestamp) не даёт двух цен на одну секунду биржи, а её индекс
+    обслуживает все запросы: фильтр по тикеру и сортировку по времени.
     """
 
     __tablename__ = "prices"
     __table_args__ = (
         UniqueConstraint("ticker", "timestamp", name="uq_prices_ticker_timestamp"),
+        UniqueConstraint("ticker", "collection_minute", name="uq_prices_ticker_collection_minute"),
         CheckConstraint("price > 0", name="ck_prices_price_positive"),
     )
 
@@ -28,3 +29,5 @@ class PriceModel(Base):
     ticker: Mapped[str] = mapped_column(String(16))
     price: Mapped[Decimal] = mapped_column(Numeric)
     timestamp: Mapped[int] = mapped_column(BigInteger)
+    # Пусто только у записей, сделанных до появления этой колонки.
+    collection_minute: Mapped[int | None] = mapped_column(BigInteger)

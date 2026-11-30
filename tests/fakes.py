@@ -3,12 +3,23 @@
 from collections.abc import Sequence
 from decimal import Decimal
 
-from price_tracker.application.interfaces import PriceProvider, PriceRepository
+from price_tracker.application.interfaces import Clock, PriceProvider, PriceRepository
 from price_tracker.application.pagination import Pagination
+from price_tracker.domain.collection_minute import CollectionMinute
 from price_tracker.domain.date_range import DateRange
 from price_tracker.domain.exceptions import PriceProviderError
 from price_tracker.domain.price_record import PriceRecord
 from price_tracker.domain.ticker import Ticker
+
+
+class FakeClock(Clock):
+    """Показывает заданное время."""
+
+    def __init__(self, timestamp: int) -> None:
+        self.timestamp = timestamp
+
+    def now(self) -> int:
+        return self.timestamp
 
 
 class FakePriceProvider(PriceProvider):
@@ -28,14 +39,15 @@ class InMemoryPriceRepository(PriceRepository):
 
     def __init__(self, records: Sequence[PriceRecord] = ()) -> None:
         self.records = list(records)
+        self._collected: set[tuple[Ticker, CollectionMinute]] = set()
 
-    async def add(self, record: PriceRecord) -> None:
-        is_duplicate = any(
-            (saved.ticker, saved.timestamp) == (record.ticker, record.timestamp)
-            for saved in self.records
-        )
-        if not is_duplicate:
-            self.records.append(record)
+    async def add(self, record: PriceRecord, minute: CollectionMinute) -> bool:
+        key = (record.ticker, minute)
+        if key in self._collected:
+            return False
+        self._collected.add(key)
+        self.records.append(record)
+        return True
 
     async def get_all(self, ticker: Ticker, pagination: Pagination) -> Sequence[PriceRecord]:
         return self._paginate(self._select(ticker), pagination)

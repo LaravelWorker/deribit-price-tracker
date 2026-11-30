@@ -9,6 +9,7 @@ from aiohttp import web
 from aiohttp.test_utils import TestServer
 
 from price_tracker.application.pagination import Pagination
+from price_tracker.application.price_collector import CollectionResult
 from price_tracker.config import Settings
 from price_tracker.domain.exceptions import PriceProviderError
 from price_tracker.domain.price_record import PriceRecord
@@ -16,6 +17,7 @@ from price_tracker.domain.ticker import Ticker
 from price_tracker.infrastructure.database.database import Database
 from price_tracker.infrastructure.database.price_repository import SqlAlchemyPriceRepository
 from price_tracker.worker.price_collection_job import PriceCollectionJob
+from tests.fakes import FakeClock
 
 pytestmark = [
     pytest.mark.integration,
@@ -39,12 +41,19 @@ async def exchange_bodies() -> list[str]:
 
 
 @pytest.fixture
-async def job(settings: Settings, exchange_bodies: list[str]) -> AsyncIterator[PriceCollectionJob]:
+def clock() -> FakeClock:
+    return FakeClock(1_796_029_920)  # 2026-11-30 09:12:00 UTC
+
+
+@pytest.fixture
+async def job(
+    settings: Settings, exchange_bodies: list[str], clock: FakeClock
+) -> AsyncIterator[PriceCollectionJob]:
     app = web.Application()
     app.router.add_get("/public/get_index_price", FakeExchange(exchange_bodies).get_index_price)
     async with TestServer(app) as server:
         job_settings = settings.model_copy(update={"deribit_api_url": str(server.make_url(""))})
-        yield PriceCollectionJob(job_settings)
+        yield PriceCollectionJob(job_settings, clock)
 
 
 async def saved_prices(database: Database) -> list[PriceRecord]:
@@ -57,9 +66,10 @@ async def test_job_saves_price_from_exchange(
 ) -> None:
     exchange_bodies.append('{"result": {"index_price": 59295.63}, "usOut": 1796029949058728}')
 
-    record = await job.execute(Ticker.BTC_USD)
+    result = await job.execute(Ticker.BTC_USD)
 
-    assert record == PriceRecord(Ticker.BTC_USD, Decimal("59295.63"), 1796029949)
+    record = PriceRecord(Ticker.BTC_USD, Decimal("59295.63"), 1796029949)
+    assert result == CollectionResult(record, is_saved=True)
     assert await saved_prices(database) == [record]
 
 
@@ -75,17 +85,22 @@ async def test_failed_attempt_saves_nothing_and_retry_saves_one_price(
 
     retried = await job.execute(Ticker.BTC_USD)
 
-    assert await saved_prices(database) == [retried]
+    assert await saved_prices(database) == [retried.record]
 
 
-async def test_same_exchange_second_is_saved_once(
-    job: PriceCollectionJob, exchange_bodies: list[str], database: Database
+async def test_repeated_collection_is_saved_once_per_minute(
+    job: PriceCollectionJob, exchange_bodies: list[str], clock: FakeClock, database: Database
 ) -> None:
-    """Так выглядит задача, выполненная дважды одновременно: биржа назвала одну и ту же секунду."""
-    exchange_bodies.append('{"result": {"index_price": 59295.63}, "usOut": 1796029949058728}')
-    exchange_bodies.append('{"result": {"index_price": 59295.64}, "usOut": 1796029949900000}')
+    """Второй запуск в ту же минуту пропускается, в следующую — сохраняется."""
+    exchange_bodies.append('{"result": {"index_price": 59295.63}, "usOut": 1796029914000000}')
+    exchange_bodies.append('{"result": {"index_price": 59295.64}, "usOut": 1796029947000000}')
+    exchange_bodies.append('{"result": {"index_price": 59295.65}, "usOut": 1796029974000000}')
 
     first = await job.execute(Ticker.BTC_USD)
-    await job.execute(Ticker.BTC_USD)
+    clock.timestamp += 33
+    repeated = await job.execute(Ticker.BTC_USD)
+    clock.timestamp += 27
+    following = await job.execute(Ticker.BTC_USD)
 
-    assert await saved_prices(database) == [first]
+    assert [first.is_saved, repeated.is_saved, following.is_saved] == [True, False, True]
+    assert await saved_prices(database) == [first.record, following.record]
