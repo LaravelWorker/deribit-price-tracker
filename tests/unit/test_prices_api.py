@@ -1,0 +1,125 @@
+from collections.abc import AsyncIterator
+
+import pytest
+from httpx import ASGITransport, AsyncClient
+from pydantic import SecretStr
+
+from price_tracker.api.app import ApplicationFactory
+from price_tracker.api.dependencies import get_price_query_service
+from price_tracker.application.price_query_service import PriceQueryService
+from price_tracker.config import Settings
+from tests.fakes import InMemoryPriceRepository, PriceRecordFactory
+
+DAY_START = 1_795_996_800  # 2026-11-30 00:00:00 UTC
+
+
+@pytest.fixture
+def repository() -> InMemoryPriceRepository:
+    return InMemoryPriceRepository(
+        [
+            PriceRecordFactory.btc(DAY_START - 60, "58000.5"),
+            PriceRecordFactory.btc(DAY_START, "59000.1"),
+            PriceRecordFactory.btc(DAY_START + 86_400, "60000"),
+        ]
+    )
+
+
+@pytest.fixture
+async def client(repository: InMemoryPriceRepository) -> AsyncIterator[AsyncClient]:
+    settings = Settings(
+        postgres_user="test", postgres_password=SecretStr("test"), postgres_db="test"
+    )
+    app = ApplicationFactory(settings).create()
+    app.dependency_overrides[get_price_query_service] = lambda: PriceQueryService(repository)
+    async with AsyncClient(transport=ASGITransport(app), base_url="http://test") as client:
+        yield client
+
+
+async def test_get_prices_returns_all_records_from_old_to_new(client: AsyncClient) -> None:
+    response = await client.get("/api/v1/prices", params={"ticker": "btc_usd"})
+
+    assert response.status_code == 200
+    assert response.json() == [
+        {"ticker": "btc_usd", "price": "58000.5", "timestamp": DAY_START - 60},
+        {"ticker": "btc_usd", "price": "59000.1", "timestamp": DAY_START},
+        {"ticker": "btc_usd", "price": "60000", "timestamp": DAY_START + 86_400},
+    ]
+
+
+async def test_get_prices_supports_pagination(client: AsyncClient) -> None:
+    params = {"ticker": "btc_usd", "limit": 1, "offset": 1}
+
+    response = await client.get("/api/v1/prices", params=params)
+
+    assert [item["timestamp"] for item in response.json()] == [DAY_START]
+
+
+async def test_get_prices_without_data_returns_empty_list(client: AsyncClient) -> None:
+    response = await client.get("/api/v1/prices", params={"ticker": "eth_usd"})
+
+    assert response.status_code == 200
+    assert response.json() == []
+
+
+async def test_get_latest_price(client: AsyncClient) -> None:
+    response = await client.get("/api/v1/prices/latest", params={"ticker": "btc_usd"})
+
+    assert response.status_code == 200
+    assert response.json()["timestamp"] == DAY_START + 86_400
+
+
+async def test_get_latest_price_without_data_returns_404(client: AsyncClient) -> None:
+    response = await client.get("/api/v1/prices/latest", params={"ticker": "eth_usd"})
+
+    assert response.status_code == 404
+    assert "eth_usd" in response.json()["detail"]
+
+
+async def test_get_prices_by_date_includes_both_bounds(client: AsyncClient) -> None:
+    params = {"ticker": "btc_usd", "date_from": "2026-11-30", "date_to": "2026-11-30"}
+
+    response = await client.get("/api/v1/prices/by-date", params=params)
+
+    assert [item["timestamp"] for item in response.json()] == [DAY_START]
+
+
+@pytest.mark.parametrize(
+    "dates",
+    [
+        {},
+        {"date_from": "2026-12-01", "date_to": "2026-11-30"},
+        {"date_from": "30.11.2026"},
+    ],
+)
+async def test_invalid_dates_return_422(client: AsyncClient, dates: dict[str, str]) -> None:
+    response = await client.get("/api/v1/prices/by-date", params={"ticker": "btc_usd", **dates})
+
+    assert response.status_code == 422
+
+
+@pytest.mark.parametrize("path", ["", "/latest", "/by-date"])
+@pytest.mark.parametrize("params", [{}, {"ticker": "doge_usd"}])
+async def test_ticker_is_required_and_validated(
+    client: AsyncClient, path: str, params: dict[str, str]
+) -> None:
+    query = {"date_from": "2026-11-30", **params}
+
+    response = await client.get(f"/api/v1/prices{path}", params=query)
+
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"] == ["query", "ticker"]
+
+
+@pytest.mark.parametrize("pagination", [{"limit": 0}, {"limit": 10_001}, {"offset": -1}])
+async def test_invalid_pagination_returns_422(
+    client: AsyncClient, pagination: dict[str, int]
+) -> None:
+    response = await client.get("/api/v1/prices", params={"ticker": "btc_usd", **pagination})
+
+    assert response.status_code == 422
+
+
+async def test_health(client: AsyncClient) -> None:
+    response = await client.get("/health")
+
+    assert response.json() == {"status": "ok"}
