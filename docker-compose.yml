@@ -11,6 +11,9 @@ x-app: &app
     POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?задайте в .env}
     POSTGRES_DB: ${POSTGRES_DB:?задайте в .env}
     CELERY_BROKER_URL: redis://redis:6379/0
+    # Без значения: берутся из .env, если заданы там, иначе действуют умолчания из Settings.
+    DERIBIT_API_URL:
+    DERIBIT_TIMEOUT_SECONDS:
 
 services:
   db:
@@ -22,7 +25,9 @@ services:
     volumes:
       - db-data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      # -h: при первом запуске образ на время инициализации поднимает сервер только
+      # на unix-сокете. Проверка по TCP не примет его за готовую базу.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB"]
       interval: 5s
       timeout: 3s
       retries: 10
