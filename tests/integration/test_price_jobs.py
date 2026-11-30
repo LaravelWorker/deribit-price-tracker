@@ -1,6 +1,5 @@
 """Сбор и запись целиком: локальный HTTP-сервер вместо биржи, настоящие Redis и PostgreSQL."""
 
-import os
 from collections.abc import AsyncIterator
 from decimal import Decimal
 
@@ -22,14 +21,6 @@ from price_tracker.infrastructure.database.price_repository import SqlAlchemyPri
 from price_tracker.worker.price_collection_job import PriceCollectionJob
 from price_tracker.worker.price_saving_job import PriceSavingJob
 from tests.fakes import FakeClock
-
-pytestmark = [
-    pytest.mark.integration,
-    pytest.mark.skipif(
-        not {"TEST_DATABASE_URL", "TEST_REDIS_URL"} <= os.environ.keys(),
-        reason="нет тестовых базы и Redis",
-    ),
-]
 
 
 class FakeExchange:

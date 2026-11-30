@@ -6,13 +6,12 @@ from price_tracker.application.price_saver import PriceSaver, SavingResult
 from price_tracker.domain.collected_price import CollectedPrice
 from price_tracker.domain.exceptions import PriceStorageError
 from tests.fakes import FakePriceStorage, InMemoryPriceBuffer, PriceRecordFactory
-
-MINUTE_START = 1_795_996_800  # 2026-11-30 00:00:00 UTC
+from tests.moments import Day
 
 
 def collected_btc(minutes: int) -> list[CollectedPrice]:
     """Цены BTC за несколько минут подряд."""
-    records = [PriceRecordFactory.btc(MINUTE_START + 60 * number) for number in range(minutes)]
+    records = [PriceRecordFactory.btc(Day.START + 60 * number) for number in range(minutes)]
     return [PriceRecordFactory.collected(record) for record in records]
 
 

@@ -1,7 +1,5 @@
 """API целиком: запуск приложения с lifespan и чтение из настоящего PostgreSQL."""
 
-import os
-
 import pytest
 from fastapi.testclient import TestClient
 
@@ -10,11 +8,6 @@ from price_tracker.config import Settings
 from price_tracker.infrastructure.database.database import Database
 from price_tracker.infrastructure.database.price_storage import PostgresPriceStorage
 from tests.fakes import PriceRecordFactory
-
-pytestmark = [
-    pytest.mark.integration,
-    pytest.mark.skipif("TEST_DATABASE_URL" not in os.environ, reason="нет тестовой базы"),
-]
 
 
 @pytest.fixture

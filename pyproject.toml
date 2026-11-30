@@ -41,7 +41,6 @@ testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 addopts = "--strict-markers"
-markers = ["integration: нужен PostgreSQL, адрес берётся из TEST_DATABASE_URL"]
 
 [tool.ruff]
 line-length = 100

@@ -16,7 +16,9 @@ from price_tracker.infrastructure.database.models import PriceModel
 
 @pytest.fixture
 def settings() -> Settings:
-    """Настройки приложения, указывающие на тестовые базу и Redis."""
+    """Настройки с тестовыми базой и Redis; если они не заданы, тест пропускается."""
+    if not {"TEST_DATABASE_URL", "TEST_REDIS_URL"} <= os.environ.keys():
+        pytest.skip("нужны TEST_DATABASE_URL и TEST_REDIS_URL")
     url = make_url(os.environ["TEST_DATABASE_URL"])
     return Settings(
         postgres_host=url.host or "localhost",

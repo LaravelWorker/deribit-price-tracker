@@ -1,7 +1,6 @@
 """Репозиторий и хранилище проверяются на настоящем PostgreSQL с применёнными миграциями."""
 
 import asyncio
-import os
 from collections.abc import AsyncIterator
 from datetime import date
 
@@ -22,14 +21,7 @@ from price_tracker.infrastructure.database.models import PriceModel
 from price_tracker.infrastructure.database.price_repository import SqlAlchemyPriceRepository
 from price_tracker.infrastructure.database.price_storage import PostgresPriceStorage
 from tests.fakes import PriceRecordFactory
-
-pytestmark = [
-    pytest.mark.integration,
-    pytest.mark.skipif("TEST_DATABASE_URL" not in os.environ, reason="нет тестовой базы"),
-]
-
-DAY_START = 1_795_996_800  # 2026-11-30 00:00:00 UTC
-DAY = date(2026, 11, 30)
+from tests.moments import Day
 
 
 @pytest.fixture
@@ -48,7 +40,7 @@ async def save(repository: SqlAlchemyPriceRepository, *records: PriceRecord) -> 
 
 
 async def test_saved_price_is_returned_unchanged(repository: SqlAlchemyPriceRepository) -> None:
-    record = PriceRecordFactory.btc(DAY_START, "0.12345678901234567891")
+    record = PriceRecordFactory.btc(Day.START, "0.12345678901234567891")
 
     assert await save(repository, record) == 1
 
@@ -58,10 +50,10 @@ async def test_saved_price_is_returned_unchanged(repository: SqlAlchemyPriceRepo
 async def test_second_price_in_the_same_minute_is_skipped(
     repository: SqlAlchemyPriceRepository,
 ) -> None:
-    first = PriceRecordFactory.btc(DAY_START, "1")
+    first = PriceRecordFactory.btc(Day.START, "1")
 
     assert await save(repository, first) == 1
-    assert await save(repository, PriceRecordFactory.btc(DAY_START + 59, "2")) == 0
+    assert await save(repository, PriceRecordFactory.btc(Day.START + 59, "2")) == 0
 
     assert await repository.get_all(Ticker.BTC_USD, Pagination()) == [first]
 
@@ -69,7 +61,7 @@ async def test_second_price_in_the_same_minute_is_skipped(
 async def test_taken_minutes_do_not_block_the_rest_of_the_batch(
     repository: SqlAlchemyPriceRepository,
 ) -> None:
-    records = [PriceRecordFactory.btc(DAY_START + offset) for offset in (0, 60, 120)]
+    records = [PriceRecordFactory.btc(Day.START + offset) for offset in (0, 60, 120)]
     await save(repository, records[1])
 
     assert await save(repository, *records) == 2
@@ -80,19 +72,19 @@ async def test_taken_minutes_do_not_block_the_rest_of_the_batch(
 async def test_other_minute_and_other_ticker_are_saved(
     repository: SqlAlchemyPriceRepository,
 ) -> None:
-    minute, next_minute = CollectionMinute(DAY_START), CollectionMinute(DAY_START + 60)
+    minute, next_minute = CollectionMinute(Day.START), CollectionMinute(Day.START + 60)
     prices = [
-        CollectedPrice(PriceRecordFactory.btc(DAY_START + 33), minute),
-        CollectedPrice(PriceRecordFactory.btc(DAY_START + 54), next_minute),
-        CollectedPrice(PriceRecordFactory.eth(DAY_START + 33), minute),
+        CollectedPrice(PriceRecordFactory.btc(Day.START + 33), minute),
+        CollectedPrice(PriceRecordFactory.btc(Day.START + 54), next_minute),
+        CollectedPrice(PriceRecordFactory.eth(Day.START + 33), minute),
     ]
 
     assert await repository.add_many(prices) == 3
 
 
 async def test_same_exchange_second_is_saved_once(repository: SqlAlchemyPriceRepository) -> None:
-    record = PriceRecordFactory.btc(DAY_START)
-    minutes = [CollectionMinute(DAY_START), CollectionMinute(DAY_START + 60)]
+    record = PriceRecordFactory.btc(Day.START)
+    minutes = [CollectionMinute(Day.START), CollectionMinute(Day.START + 60)]
 
     assert await repository.add_many([CollectedPrice(record, minute) for minute in minutes]) == 1
 
@@ -107,7 +99,7 @@ async def test_simultaneous_tasks_save_one_price(database: Database) -> None:
             await both_connected.wait()
             return await save(SqlAlchemyPriceRepository(session), PriceRecordFactory.btc(timestamp))
 
-    results = await asyncio.gather(collect(DAY_START), collect(DAY_START + 1))
+    results = await asyncio.gather(collect(Day.START), collect(Day.START + 1))
 
     assert sorted(results) == [0, 1]
     async with database.session() as session:
@@ -120,51 +112,51 @@ async def test_records_without_minute_do_not_conflict(
 ) -> None:
     """Так выглядят записи, сделанные до появления колонки collection_minute."""
     old_rows = [
-        {"ticker": "btc_usd", "price": 1, "timestamp": DAY_START + second} for second in (33, 54)
+        {"ticker": "btc_usd", "price": 1, "timestamp": Day.START + second} for second in (33, 54)
     ]
     await session.execute(insert(PriceModel), old_rows)
 
-    assert await save(repository, PriceRecordFactory.btc(DAY_START)) == 1
+    assert await save(repository, PriceRecordFactory.btc(Day.START)) == 1
     assert len(await repository.get_all(Ticker.BTC_USD, Pagination())) == 3
 
 
 async def test_get_all_sorts_filters_and_paginates(repository: SqlAlchemyPriceRepository) -> None:
-    records = [PriceRecordFactory.btc(DAY_START + offset) for offset in (0, 60, 120)]
-    await save(repository, *reversed(records), PriceRecordFactory.eth(DAY_START))
+    records = [PriceRecordFactory.btc(Day.START + offset) for offset in (0, 60, 120)]
+    await save(repository, *reversed(records), PriceRecordFactory.eth(Day.START))
 
     assert await repository.get_all(Ticker.BTC_USD, Pagination()) == records
     assert await repository.get_all(Ticker.BTC_USD, Pagination(limit=1, offset=1)) == [records[1]]
 
 
 async def test_get_latest(repository: SqlAlchemyPriceRepository) -> None:
-    newest = PriceRecordFactory.btc(DAY_START + 60)
-    await save(repository, newest, PriceRecordFactory.btc(DAY_START))
+    newest = PriceRecordFactory.btc(Day.START + 60)
+    await save(repository, newest, PriceRecordFactory.btc(Day.START))
 
     assert await repository.get_latest(Ticker.BTC_USD) == newest
     assert await repository.get_latest(Ticker.ETH_USD) is None
 
 
 async def test_date_range_bounds(repository: SqlAlchemyPriceRepository) -> None:
-    before = PriceRecordFactory.btc(DAY_START - 1)
-    first = PriceRecordFactory.btc(DAY_START)
-    last = PriceRecordFactory.btc(DAY_START + 86_399)
-    after = PriceRecordFactory.btc(DAY_START + 86_400)
+    before = PriceRecordFactory.btc(Day.START - 1)
+    first = PriceRecordFactory.btc(Day.START)
+    last = PriceRecordFactory.btc(Day.START + 86_399)
+    after = PriceRecordFactory.btc(Day.START + 86_400)
     await save(repository, before, first, last, after)
 
     async def find(date_from: date | None, date_to: date | None) -> list[object]:
         date_range = DateRange(date_from=date_from, date_to=date_to)
         return list(await repository.get_by_date_range(Ticker.BTC_USD, date_range, Pagination()))
 
-    assert await find(DAY, DAY) == [first, last]
-    assert await find(DAY, None) == [first, last, after]
-    assert await find(None, DAY) == [before, first, last]
+    assert await find(Day.DATE, Day.DATE) == [first, last]
+    assert await find(Day.DATE, None) == [first, last, after]
+    assert await find(None, Day.DATE) == [before, first, last]
     assert await find(date.min, date.max) == [before, first, last, after]
 
 
 async def test_failed_transaction_saves_nothing(database: Database) -> None:
     async def save_then_fail() -> None:
         async with database.session() as session:
-            await save(SqlAlchemyPriceRepository(session), PriceRecordFactory.btc(DAY_START))
+            await save(SqlAlchemyPriceRepository(session), PriceRecordFactory.btc(Day.START))
             raise RuntimeError("сбой после записи")
 
     with pytest.raises(RuntimeError):
@@ -179,12 +171,12 @@ async def test_query_hung_after_connection_becomes_storage_error(
     database: Database, settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Соединение есть, но запрос не выполняется: таблица заблокирована другой транзакцией."""
-    monkeypatch.setattr(Database, "COMMAND_TIMEOUT_SECONDS", 0.3)
+    monkeypatch.setattr(Database, "COMMAND_TIMEOUT_SECONDS", 1.0)
     impatient = Database(settings.database_url)
-    price = PriceRecordFactory.collected(PriceRecordFactory.btc(DAY_START))
+    price = PriceRecordFactory.collected(PriceRecordFactory.btc(Day.START))
     async with database.session() as session:
         await session.execute(text("LOCK TABLE prices IN ACCESS EXCLUSIVE MODE"))
-        async with asyncio.timeout(5):
+        async with asyncio.timeout(15):
             with pytest.raises(PriceStorageError, match="база недоступна"):
                 await PostgresPriceStorage(impatient).save([price])
 

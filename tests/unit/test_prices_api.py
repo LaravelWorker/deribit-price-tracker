@@ -9,17 +9,16 @@ from price_tracker.api.dependencies import get_price_query_service
 from price_tracker.application.price_query_service import PriceQueryService
 from price_tracker.config import Settings
 from tests.fakes import InMemoryPriceRepository, PriceRecordFactory
-
-DAY_START = 1_795_996_800  # 2026-11-30 00:00:00 UTC
+from tests.moments import Day
 
 
 @pytest.fixture
 def repository() -> InMemoryPriceRepository:
     return InMemoryPriceRepository(
         [
-            PriceRecordFactory.btc(DAY_START - 60, "58000.5"),
-            PriceRecordFactory.btc(DAY_START, "59000.1"),
-            PriceRecordFactory.btc(DAY_START + 86_400, "60000"),
+            PriceRecordFactory.btc(Day.START - 60, "58000.5"),
+            PriceRecordFactory.btc(Day.START, "59000.1"),
+            PriceRecordFactory.btc(Day.START + 86_400, "60000"),
         ]
     )
 
@@ -40,9 +39,9 @@ async def test_get_prices_returns_all_records_from_old_to_new(client: AsyncClien
 
     assert response.status_code == 200
     assert response.json() == [
-        {"ticker": "btc_usd", "price": "58000.5", "timestamp": DAY_START - 60},
-        {"ticker": "btc_usd", "price": "59000.1", "timestamp": DAY_START},
-        {"ticker": "btc_usd", "price": "60000", "timestamp": DAY_START + 86_400},
+        {"ticker": "btc_usd", "price": "58000.5", "timestamp": Day.START - 60},
+        {"ticker": "btc_usd", "price": "59000.1", "timestamp": Day.START},
+        {"ticker": "btc_usd", "price": "60000", "timestamp": Day.START + 86_400},
     ]
 
 
@@ -51,7 +50,7 @@ async def test_get_prices_supports_pagination(client: AsyncClient) -> None:
 
     response = await client.get("/api/v1/prices", params=params)
 
-    assert [item["timestamp"] for item in response.json()] == [DAY_START]
+    assert [item["timestamp"] for item in response.json()] == [Day.START]
 
 
 @pytest.mark.parametrize(
@@ -61,22 +60,22 @@ async def test_get_prices_supports_pagination(client: AsyncClient) -> None:
 async def test_default_page_is_one_day_of_records(
     client: AsyncClient, repository: InMemoryPriceRepository, path: str, params: dict[str, str]
 ) -> None:
-    repository.records = [PriceRecordFactory.btc(DAY_START + 60 * n) for n in range(1_441)]
+    repository.records = [PriceRecordFactory.btc(Day.START + 60 * n) for n in range(1_441)]
 
     response = await client.get(f"/api/v1/prices{path}", params={"ticker": "btc_usd", **params})
 
     timestamps = [item["timestamp"] for item in response.json()]
-    assert timestamps == [DAY_START + 60 * n for n in range(1_440)]
+    assert timestamps == [Day.START + 60 * n for n in range(1_440)]
 
 
 async def test_all_records_can_be_read_page_by_page(
     client: AsyncClient, repository: InMemoryPriceRepository
 ) -> None:
-    repository.records = [PriceRecordFactory.btc(DAY_START + 60 * n) for n in range(1_441)]
+    repository.records = [PriceRecordFactory.btc(Day.START + 60 * n) for n in range(1_441)]
 
     second_page = await client.get("/api/v1/prices", params={"ticker": "btc_usd", "offset": 1_440})
 
-    assert [item["timestamp"] for item in second_page.json()] == [DAY_START + 60 * 1_440]
+    assert [item["timestamp"] for item in second_page.json()] == [Day.START + 60 * 1_440]
 
 
 async def test_defaults_are_shown_in_documentation(client: AsyncClient) -> None:
@@ -98,7 +97,7 @@ async def test_get_latest_price(client: AsyncClient) -> None:
     response = await client.get("/api/v1/prices/latest", params={"ticker": "btc_usd"})
 
     assert response.status_code == 200
-    assert response.json()["timestamp"] == DAY_START + 86_400
+    assert response.json()["timestamp"] == Day.START + 86_400
 
 
 async def test_get_latest_price_without_data_returns_404(client: AsyncClient) -> None:
@@ -113,7 +112,16 @@ async def test_get_prices_by_date_includes_both_bounds(client: AsyncClient) -> N
 
     response = await client.get("/api/v1/prices/by-date", params=params)
 
-    assert [item["timestamp"] for item in response.json()] == [DAY_START]
+    assert [item["timestamp"] for item in response.json()] == [Day.START]
+
+
+async def test_period_without_prices_returns_empty_list(client: AsyncClient) -> None:
+    params = {"ticker": "btc_usd", "date_from": "2027-01-01"}
+
+    response = await client.get("/api/v1/prices/by-date", params=params)
+
+    assert response.status_code == 200
+    assert response.json() == []
 
 
 @pytest.mark.parametrize(
