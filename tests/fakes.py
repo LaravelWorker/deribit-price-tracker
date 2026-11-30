@@ -82,6 +82,12 @@ class FakePriceStorage(PriceStorage):
         self.prices.extend(new)
         return len(new)
 
+    async def delete_older_than(self, timestamp: int) -> int:
+        kept = [price for price in self.prices if price.record.timestamp >= timestamp]
+        deleted = len(self.prices) - len(kept)
+        self.prices = kept
+        return deleted
+
 
 class InMemoryPriceRepository(PriceRepository):
     """Хранит цены в списке и соблюдает контракт репозитория."""
@@ -92,6 +98,12 @@ class InMemoryPriceRepository(PriceRepository):
     async def add_many(self, prices: Sequence[CollectedPrice]) -> int:
         self.records.extend(price.record for price in prices)
         return len(prices)
+
+    async def delete_older_than(self, timestamp: int) -> int:
+        kept = [record for record in self.records if record.timestamp >= timestamp]
+        deleted = len(self.records) - len(kept)
+        self.records = kept
+        return deleted
 
     async def get_all(self, ticker: Ticker, pagination: Pagination) -> Sequence[PriceRecord]:
         return self._paginate(self._select(ticker), pagination)

@@ -15,6 +15,7 @@ x-app: &app
     # Без значения: берутся из .env, если заданы там, иначе действуют умолчания из Settings.
     DERIBIT_API_URL:
     DERIBIT_TIMEOUT_SECONDS:
+    PRICE_RETENTION_DAYS:
 
 services:
   db:

@@ -16,6 +16,8 @@ from price_tracker.domain.exceptions import (
 from price_tracker.domain.ticker import Ticker
 from price_tracker.worker.celery_app import CeleryFactory
 from price_tracker.worker.collect_price_task import CollectPriceTask
+from price_tracker.worker.delete_old_prices_task import DeleteOldPricesTask
+from price_tracker.worker.price_cleaning_job import PriceCleaningJob
 from price_tracker.worker.price_collection_job import PriceCollectionJob
 from price_tracker.worker.price_saving_job import PriceSavingJob
 from price_tracker.worker.save_prices_task import SavePricesTask
@@ -23,10 +25,12 @@ from tests.fakes import PriceRecordFactory
 
 
 @pytest.fixture
-def celery_app() -> Celery:
-    settings = Settings(
-        postgres_user="test", postgres_password=SecretStr("test"), postgres_db="test"
-    )
+def settings() -> Settings:
+    return Settings(postgres_user="test", postgres_password=SecretStr("test"), postgres_db="test")
+
+
+@pytest.fixture
+def celery_app(settings: Settings) -> Celery:
     return CeleryFactory(settings).create()
 
 
@@ -39,6 +43,12 @@ def job() -> AsyncMock:
 @pytest.fixture
 def saving_job() -> AsyncMock:
     mock: AsyncMock = create_autospec(PriceSavingJob, instance=True)
+    return mock
+
+
+@pytest.fixture
+def cleaning_job() -> AsyncMock:
+    mock: AsyncMock = create_autospec(PriceCleaningJob, instance=True)
     return mock
 
 
@@ -63,6 +73,23 @@ def test_schedule_saves_prices_several_times_a_minute(celery_app: Celery) -> Non
     assert entry["task"] in celery_app.tasks
     assert entry["schedule"].total_seconds() == 10
     assert entry["options"]["expires"] == 10
+
+
+def test_nothing_is_deleted_by_default(celery_app: Celery) -> None:
+    tasks = {entry["task"] for entry in celery_app.conf.beat_schedule.values()}
+
+    assert tasks == {CollectPriceTask.name, SavePricesTask.name}
+    assert DeleteOldPricesTask.name not in celery_app.tasks
+
+
+def test_schedule_deletes_old_prices_hourly_when_retention_is_set(settings: Settings) -> None:
+    celery_app = CeleryFactory(settings.model_copy(update={"price_retention_days": 7})).create()
+    entry = celery_app.conf.beat_schedule["delete-old-prices"]
+
+    assert entry["task"] in celery_app.tasks
+    assert entry["schedule"].minute == {30}
+    assert entry["schedule"].hour == set(range(24))
+    assert len(celery_app.conf.beat_schedule) == len(Ticker) + 2
 
 
 def test_collection_does_not_need_database(celery_app: Celery) -> None:
@@ -171,3 +198,22 @@ def test_saving_log(
     assert [
         record.getMessage() for record in caplog.records if record.name.startswith("price_tracker")
     ] == messages
+
+
+def test_deletion_log(cleaning_job: AsyncMock, caplog: pytest.LogCaptureFixture) -> None:
+    cleaning_job.execute.return_value = 5
+
+    with caplog.at_level("INFO"):
+        DeleteOldPricesTask(cleaning_job).run()
+
+    assert "Удалено старых цен: 5" in caplog.text
+
+
+def test_failed_deletion_waits_for_next_run(
+    cleaning_job: AsyncMock, caplog: pytest.LogCaptureFixture
+) -> None:
+    cleaning_job.execute.side_effect = PriceStorageError("база недоступна")
+
+    DeleteOldPricesTask(cleaning_job).run()
+
+    assert "Старые цены не удалены: база недоступна" in caplog.text

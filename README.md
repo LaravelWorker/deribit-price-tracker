@@ -75,6 +75,7 @@ docker compose up -d --build --wait
 | `PRICE_BUFFER_URL` | `redis://localhost:6379/1` | Буфер цен; в Compose задан сервис `redis` |
 | `DERIBIT_API_URL` | `https://www.deribit.com/api/v2` | Адрес API биржи |
 | `DERIBIT_TIMEOUT_SECONDS` | `10` | Таймаут запроса к бирже |
+| `PRICE_RETENTION_DAYS` | нет, хранить всегда | Через сколько дней удалять цены |
 | `API_PORT` | `8000` | Порт API на хост-машине, можно с адресом (только Compose) |
 
 В Compose переменные читаются из `.env`, кроме `POSTGRES_HOST`, `POSTGRES_PORT`, `CELERY_BROKER_URL` и `PRICE_BUFFER_URL`: адреса
@@ -138,14 +139,14 @@ curl "http://localhost:8000/api/v1/prices/by-date?ticker=btc_usd&date_from=2026-
 ```
 src/price_tracker/
 ├── domain/            # Ticker, PriceRecord, CollectedPrice, CollectionMinute, DateRange, ошибки
-├── application/       # сценарии PriceCollector, PriceSaver, PriceQueryService и интерфейсы
+├── application/       # сценарии PriceCollector, PriceSaver, PriceCleaner, PriceQueryService и интерфейсы
 ├── infrastructure/
 │   ├── deribit/       # DeribitClient (aiohttp)
 │   ├── buffer/        # RedisPriceBuffer
 │   ├── database/      # модель, Database, SqlAlchemyPriceRepository, PostgresPriceStorage
 │   └── system_clock.py
 ├── api/               # FastAPI: роутеры, зависимости, схемы, обработка ошибок
-├── worker/            # Celery: фабрика, задачи сбора и переноса, расписание
+├── worker/            # Celery: фабрика, задачи сбора, переноса и удаления, расписание
 └── config.py          # Settings
 migrations/            # Alembic
 tests/unit/            # без сети и базы
@@ -155,7 +156,8 @@ docs/architecture/     # схемы
 
 Зависимости направлены внутрь: `domain` не знает ни о ком, `application` знает только `domain`,
 а `infrastructure`, `api` и `worker` подключаются снаружи. Реализации собираются в одном месте
-для каждого процесса: `PriceCollectionJob` и `PriceSavingJob` у worker, `dependencies.py` у API.
+для каждого процесса: `PriceCollectionJob`, `PriceSavingJob` и `PriceCleaningJob` у worker,
+`dependencies.py` у API.
 
 ## Design decisions
 
@@ -260,6 +262,14 @@ PostgreSQL и настоящих часов.
 
 **Уникальность `(ticker, timestamp)`** не даёт двух цен на одну секунду биржи, а её индекс обслуживает все три запроса:
 фильтр по тикеру и сортировку по времени. Отдельные индексы не нужны.
+
+**Срок хранения по умолчанию выключен.** Задание требует отдавать все сохранённые данные, поэтому удаление включается
+только явно, переменной `PRICE_RETENTION_DAYS`. Без неё задачи удаления нет ни в расписании, ни среди задач worker.
+Возраст считается по времени цены, отдельное время записи для этого не хранится: обычно цена попадает в базу в течение
+10 секунд.
+
+**Устаревшие цены удаляются раз в час одной командой.** По замеру миллион строк, год по двум тикерам, удаляется за 0,4 секунды,
+поэтому дробить удаление на порции незачем. Если база недоступна, те же цены удалит следующий запуск.
 
 **Тикер — перечисление в коде, строка в базе.** Неизвестный тикер отсекается с кодом 422. Чтобы добавить валюту,
 достаточно строки в `Ticker`: расписание построится само, миграция не нужна.

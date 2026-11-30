@@ -10,6 +10,8 @@ from price_tracker.config import Settings
 from price_tracker.domain.ticker import Ticker
 from price_tracker.infrastructure.system_clock import SystemClock
 from price_tracker.worker.collect_price_task import CollectPriceTask
+from price_tracker.worker.delete_old_prices_task import DeleteOldPricesTask
+from price_tracker.worker.price_cleaning_job import PriceCleaningJob
 from price_tracker.worker.price_collection_job import PriceCollectionJob
 from price_tracker.worker.price_saving_job import PriceSavingJob
 from price_tracker.worker.save_prices_task import SavePricesTask
@@ -26,6 +28,9 @@ class CeleryFactory:
     # Определяет, как быстро цена появится в API и как скоро после возвращения базы
     # в неё попадут накопленные цены.
     SAVING_INTERVAL_SECONDS: ClassVar[int] = 10
+    # Раз в час: столько цена может прожить сверх срока хранения.
+    CLEANING_MINUTE: ClassVar[int] = 30
+    CLEANING_EXPIRES_SECONDS: ClassVar[int] = 600
 
     def __init__(self, settings: Settings) -> None:
         self._settings = settings
@@ -40,10 +45,14 @@ class CeleryFactory:
             broker_connection_retry_on_startup=True,
             beat_schedule=self._build_collection_schedule() | self._build_saving_schedule(),
         )
-        celery_app.register_task(
-            CollectPriceTask(PriceCollectionJob(self._settings, SystemClock()))
-        )
+        clock = SystemClock()
+        celery_app.register_task(CollectPriceTask(PriceCollectionJob(self._settings, clock)))
         celery_app.register_task(SavePricesTask(PriceSavingJob(self._settings)))
+        retention_days = self._settings.price_retention_days
+        if retention_days is not None:
+            celery_app.conf.beat_schedule |= self._build_cleaning_schedule()
+            cleaning_job = PriceCleaningJob(self._settings, clock, retention_days)
+            celery_app.register_task(DeleteOldPricesTask(cleaning_job))
         return celery_app
 
     def _build_collection_schedule(self) -> dict[str, dict[str, Any]]:
@@ -63,5 +72,14 @@ class CeleryFactory:
                 "task": SavePricesTask.name,
                 "schedule": timedelta(seconds=self.SAVING_INTERVAL_SECONDS),
                 "options": {"expires": self.SAVING_INTERVAL_SECONDS},
+            }
+        }
+
+    def _build_cleaning_schedule(self) -> dict[str, dict[str, Any]]:
+        return {
+            "delete-old-prices": {
+                "task": DeleteOldPricesTask.name,
+                "schedule": crontab(minute=str(self.CLEANING_MINUTE)),
+                "options": {"expires": self.CLEANING_EXPIRES_SECONDS},
             }
         }

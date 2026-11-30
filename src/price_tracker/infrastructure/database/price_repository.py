@@ -2,7 +2,7 @@
 
 from collections.abc import Sequence
 
-from sqlalchemy import Select, select
+from sqlalchemy import Select, delete, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -39,6 +39,13 @@ class SqlAlchemyPriceRepository(PriceRepository):
         )
         saved_ids = await self._session.scalars(statement)
         return len(saved_ids.all())
+
+    async def delete_older_than(self, timestamp: int) -> int:
+        """Удалить цены старше указанного времени; вернуть число удалённых записей."""
+        statement = delete(PriceModel).where(PriceModel.timestamp < timestamp)
+        connection = await self._session.connection()
+        result = await connection.execute(statement)
+        return result.rowcount
 
     async def get_all(self, ticker: Ticker, pagination: Pagination) -> Sequence[PriceRecord]:
         """Вернуть сохранённые цены тикера."""

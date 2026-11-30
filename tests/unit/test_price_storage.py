@@ -15,5 +15,7 @@ async def test_unreachable_database_becomes_storage_error() -> None:
 
     with pytest.raises(PriceStorageError, match="база недоступна"):
         await PostgresPriceStorage(database).save([price])
+    with pytest.raises(PriceStorageError, match="база недоступна"):
+        await PostgresPriceStorage(database).delete_older_than(100)
 
     await database.dispose()

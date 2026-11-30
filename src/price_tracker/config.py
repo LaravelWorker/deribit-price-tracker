@@ -1,7 +1,7 @@
 """Настройки приложения, читаются из переменных окружения."""
 
-from pydantic import PositiveFloat, SecretStr
-from pydantic_settings import BaseSettings
+from pydantic import PositiveFloat, PositiveInt, SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import URL
 
 
@@ -10,6 +10,9 @@ class Settings(BaseSettings):
 
     Экземпляр создаётся только в точках входа и передаётся дальше через конструкторы.
     """
+
+    # Пустая переменная в .env означает «не задано», а не ошибку.
+    model_config = SettingsConfigDict(env_ignore_empty=True)
 
     postgres_host: str = "localhost"
     postgres_port: int = 5432
@@ -22,6 +25,9 @@ class Settings(BaseSettings):
 
     deribit_api_url: str = "https://www.deribit.com/api/v2"
     deribit_timeout_seconds: PositiveFloat = 10.0
+
+    # Без значения цены хранятся всегда.
+    price_retention_days: PositiveInt | None = None
 
     @property
     def database_url(self) -> URL:

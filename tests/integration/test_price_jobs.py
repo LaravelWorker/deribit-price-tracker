@@ -18,9 +18,11 @@ from price_tracker.domain.ticker import Ticker
 from price_tracker.infrastructure.buffer.price_buffer import RedisPriceBuffer
 from price_tracker.infrastructure.database.database import Database
 from price_tracker.infrastructure.database.price_repository import SqlAlchemyPriceRepository
+from price_tracker.infrastructure.database.price_storage import PostgresPriceStorage
+from price_tracker.worker.price_cleaning_job import PriceCleaningJob
 from price_tracker.worker.price_collection_job import PriceCollectionJob
 from price_tracker.worker.price_saving_job import PriceSavingJob
-from tests.fakes import FakeClock
+from tests.fakes import FakeClock, PriceRecordFactory
 
 
 class FakeExchange:
@@ -140,3 +142,20 @@ async def test_repeated_collection_is_saved_once_per_minute(
     assert await saving_job.execute() == SavingResult(saved=1, skipped=0)
 
     assert await saved_prices(database) == [first.record, following.record]
+
+
+async def test_prices_are_deleted_after_retention_period(
+    settings: Settings, database: Database, clock: FakeClock
+) -> None:
+    week_ago = clock.timestamp - 7 * 86_400
+    expired = [PriceRecordFactory.btc(week_ago - 1), PriceRecordFactory.eth(week_ago - 60)]
+    kept = [PriceRecordFactory.btc(week_ago), PriceRecordFactory.btc(clock.timestamp)]
+    await PostgresPriceStorage(database).save(
+        [PriceRecordFactory.collected(record) for record in expired + kept]
+    )
+    job = PriceCleaningJob(settings, clock, retention_days=7)
+
+    assert await job.execute() == 2
+    assert await job.execute() == 0
+
+    assert await saved_prices(database) == kept

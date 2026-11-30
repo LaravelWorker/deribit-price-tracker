@@ -52,6 +52,13 @@ class PriceStorage(ABC):
         Цены, минуты которых уже заняты, пропускаются. Возвращает число новых записей.
         """
 
+    @abstractmethod
+    async def delete_older_than(self, timestamp: int) -> int:
+        """Удалить цены старше указанного времени или выбросить PriceStorageError.
+
+        Возвращает число удалённых записей.
+        """
+
 
 class PriceRepository(ABC):
     """Доступ к сохранённым ценам. Списки отсортированы по возрастанию времени."""
@@ -59,6 +66,10 @@ class PriceRepository(ABC):
     @abstractmethod
     async def add_many(self, prices: Sequence[CollectedPrice]) -> int:
         """Добавить цены, минуты которых ещё свободны; вернуть число новых записей."""
+
+    @abstractmethod
+    async def delete_older_than(self, timestamp: int) -> int:
+        """Удалить цены старше указанного времени; вернуть число удалённых записей."""
 
     @abstractmethod
     async def get_all(self, ticker: Ticker, pagination: Pagination) -> Sequence[PriceRecord]:
