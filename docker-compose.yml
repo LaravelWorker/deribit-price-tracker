@@ -1,10 +1,10 @@
 name: deribit-price-tracker
 
 x-app: &app
+  # Образ один на все сервисы, собирает его migrate. Если указать build у каждого, сборки
+  # пойдут одновременно и могут сорваться: имя образа у них общее.
   image: deribit-price-tracker
-  build:
-    context: .
-    target: runtime
+  pull_policy: never
   environment:
     POSTGRES_HOST: db
     POSTGRES_USER: ${POSTGRES_USER:?задайте в .env}
@@ -47,9 +47,12 @@ services:
       retries: 10
     restart: unless-stopped
 
-  # Применяет миграции и завершается, остальные сервисы ждут его.
+  # Собирает общий образ, применяет миграции и завершается.
   migrate:
     <<: *app
+    build:
+      context: .
+      target: runtime
     command: ["alembic", "upgrade", "head"]
     depends_on:
       db:
