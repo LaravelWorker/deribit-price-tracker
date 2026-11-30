@@ -15,7 +15,7 @@
 
 ## Быстрый старт
 
-Нужны Git и Docker с Compose v2.
+Нужны Git и Docker с Compose 2.17 или новее.
 
 ```bash
 git clone https://gitlab.com/myworkermailbox2022/deribit-price-tracker.git
@@ -143,7 +143,7 @@ PostgreSQL и настоящих часов.
 настройки создаются в точке входа и передаются через конструкторы. API запускается через `uvicorn --factory`.
 Команде `celery -A` нужен объект приложения в модуле, поэтому у worker своя точка входа
 `python -m price_tracker.worker`. Роутеры тоже собираются методом, а не на уровне модуля.
-Исключение — служебные `revision` и `down_revision` в миграциях: их требует Alembic.
+Исключение — служебные переменные миграций (`revision` и другие): их требует Alembic.
 
 **Репозиторий не делает commit.** Границы транзакции задаёт тот, кто открыл сессию: запрос API или
 `PostgresPriceStorage`, который сохраняет порцию цен целиком.
@@ -303,7 +303,8 @@ python -m venv .venv
 pip install -e ".[dev]"
 
 pytest tests/unit           # быстрый набор, без сети и базы
-ruff check . && ruff format --check .
+ruff check .
+ruff format --check .
 mypy
 ```
 
@@ -324,11 +325,13 @@ python -m price_tracker.worker beat --loglevel=INFO
 
 ## Эксплуатация
 
+В команде `psql` указаны пользователь и база из `.env.example`.
+
 ```bash
 docker compose ps                                # состояние сервисов
 docker compose logs -f worker beat               # ход сбора цен
 docker compose exec redis redis-cli -n 1 HLEN price_buffer   # сколько цен ждёт записи
-docker compose exec db sh -c 'psql -U "$POSTGRES_USER" "$POSTGRES_DB" -c "SELECT * FROM prices ORDER BY id DESC LIMIT 10"'
+docker compose exec db psql -U price_tracker price_tracker -c "SELECT * FROM prices ORDER BY id DESC LIMIT 10"
 docker compose run --rm migrate alembic current  # версия схемы
 ```
 

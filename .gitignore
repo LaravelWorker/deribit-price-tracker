@@ -9,5 +9,6 @@ dist/
 .mypy_cache/
 .ruff_cache/
 .coverage
+celerybeat-schedule*
 .idea/
 .vscode/
