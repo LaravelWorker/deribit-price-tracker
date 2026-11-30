@@ -33,7 +33,7 @@ class PriceSaver:
         """Перенести все цены из буфера."""
         prices = sorted(await self._buffer.get_all(), key=self._chronological_order)
         saved = 0
-        for batch in batched(prices, self.BATCH_SIZE, strict=False):
+        for batch in batched(prices, self.BATCH_SIZE):
             saved += await self._storage.save(batch)
             await self._buffer.remove(batch)
         return SavingResult(saved=saved, skipped=len(prices) - saved)

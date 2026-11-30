@@ -60,6 +60,8 @@ extend-immutable-calls = ["fastapi.Depends", "fastapi.Query"]
 "tests/**" = ["PLR0913", "PLR0917", "PLR2004"]
 
 [tool.mypy]
+# Наименьшая поддерживаемая версия: ловит возможности, которых в ней ещё нет.
+python_version = "3.12"
 strict = true
 mypy_path = "src"
 packages = ["price_tracker"]
