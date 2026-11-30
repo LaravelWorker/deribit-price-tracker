@@ -7,7 +7,7 @@ from typing import TypedDict
 from fastapi import FastAPI
 
 from price_tracker.api.error_handlers import register_error_handlers
-from price_tracker.api.routers.health import HealthRouter
+from price_tracker.api.routers.liveness import LivenessRouter
 from price_tracker.api.routers.prices import PriceRouter
 from price_tracker.config import Settings
 from price_tracker.infrastructure.database.database import Database
@@ -29,7 +29,7 @@ class ApplicationFactory:
         """Собрать приложение."""
         app = FastAPI(title="Deribit Price Tracker", lifespan=self._lifespan)
         app.include_router(PriceRouter().build())
-        app.include_router(HealthRouter().build())
+        app.include_router(LivenessRouter().build())
         register_error_handlers(app)
         return app
 

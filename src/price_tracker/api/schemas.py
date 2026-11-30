@@ -28,7 +28,7 @@ class ErrorResponse(BaseModel):
     detail: str
 
 
-class HealthResponse(BaseModel):
-    """Состояние сервиса."""
+class LivenessResponse(BaseModel):
+    """Признак того, что процесс API жив."""
 
     status: str

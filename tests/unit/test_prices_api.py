@@ -152,7 +152,19 @@ async def test_invalid_pagination_returns_422(
     assert response.status_code == 422
 
 
-async def test_health(client: AsyncClient) -> None:
-    response = await client.get("/health")
+async def test_liveness_answers_without_database(client: AsyncClient) -> None:
+    response = await client.get("/liveness")
 
-    assert response.json() == {"status": "ok"}
+    assert response.status_code == 200
+    assert response.json() == {"status": "alive"}
+
+
+async def test_documentation_contains_only_price_methods(client: AsyncClient) -> None:
+    """Задание: все методы GET, у каждого обязательный параметр ticker."""
+    paths = (await client.get("/openapi.json")).json()["paths"]
+
+    assert set(paths) == {"/api/v1/prices", "/api/v1/prices/latest", "/api/v1/prices/by-date"}
+    for methods in paths.values():
+        assert set(methods) == {"get"}
+        required = [item["name"] for item in methods["get"]["parameters"] if item["required"]]
+        assert required == ["ticker"]
