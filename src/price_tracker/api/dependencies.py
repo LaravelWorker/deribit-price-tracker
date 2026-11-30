@@ -30,9 +30,11 @@ def get_price_query_service(
 
 def get_pagination(
     limit: Annotated[
-        int | None, Query(ge=1, le=10_000, description="Сколько записей вернуть; по умолчанию все")
-    ] = None,
-    offset: Annotated[int, Query(ge=0, le=2**31 - 1, description="Сколько записей пропустить")] = 0,
+        int, Query(ge=1, le=Pagination.MAX_LIMIT, description="Сколько записей вернуть")
+    ] = Pagination.DEFAULT_LIMIT,
+    offset: Annotated[
+        int, Query(ge=0, le=Pagination.MAX_OFFSET, description="Сколько записей пропустить")
+    ] = Pagination.DEFAULT_OFFSET,
 ) -> Pagination:
     """Параметры постраничной выдачи."""
     return Pagination(limit=limit, offset=offset)

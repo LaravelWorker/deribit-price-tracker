@@ -54,6 +54,39 @@ async def test_get_prices_supports_pagination(client: AsyncClient) -> None:
     assert [item["timestamp"] for item in response.json()] == [DAY_START]
 
 
+@pytest.mark.parametrize(
+    ("path", "params"),
+    [("", {}), ("/by-date", {"date_from": "2026-11-30"})],
+)
+async def test_default_page_is_one_day_of_records(
+    client: AsyncClient, repository: InMemoryPriceRepository, path: str, params: dict[str, str]
+) -> None:
+    repository.records = [PriceRecordFactory.btc(DAY_START + 60 * n) for n in range(1_441)]
+
+    response = await client.get(f"/api/v1/prices{path}", params={"ticker": "btc_usd", **params})
+
+    timestamps = [item["timestamp"] for item in response.json()]
+    assert timestamps == [DAY_START + 60 * n for n in range(1_440)]
+
+
+async def test_all_records_can_be_read_page_by_page(
+    client: AsyncClient, repository: InMemoryPriceRepository
+) -> None:
+    repository.records = [PriceRecordFactory.btc(DAY_START + 60 * n) for n in range(1_441)]
+
+    second_page = await client.get("/api/v1/prices", params={"ticker": "btc_usd", "offset": 1_440})
+
+    assert [item["timestamp"] for item in second_page.json()] == [DAY_START + 60 * 1_440]
+
+
+async def test_defaults_are_shown_in_documentation(client: AsyncClient) -> None:
+    schema = (await client.get("/openapi.json")).json()
+    parameters = schema["paths"]["/api/v1/prices"]["get"]["parameters"]
+
+    defaults = {item["name"]: item["schema"].get("default") for item in parameters}
+    assert defaults == {"ticker": None, "limit": 1_440, "offset": 0}
+
+
 async def test_get_prices_without_data_returns_empty_list(client: AsyncClient) -> None:
     response = await client.get("/api/v1/prices", params={"ticker": "eth_usd"})
 

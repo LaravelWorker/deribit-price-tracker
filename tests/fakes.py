@@ -74,8 +74,7 @@ class InMemoryPriceRepository(PriceRepository):
 
     @staticmethod
     def _paginate(records: list[PriceRecord], pagination: Pagination) -> list[PriceRecord]:
-        tail = records[pagination.offset :]
-        return tail if pagination.limit is None else tail[: pagination.limit]
+        return records[pagination.offset : pagination.offset + pagination.limit]
 
 
 class PriceRecordFactory:
