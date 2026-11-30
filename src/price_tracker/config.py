@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     postgres_db: str
 
     celery_broker_url: str = "redis://localhost:6379/0"
+    price_buffer_url: str = "redis://localhost:6379/1"
 
     deribit_api_url: str = "https://www.deribit.com/api/v2"
     deribit_timeout_seconds: PositiveFloat = 10.0

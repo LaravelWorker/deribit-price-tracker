@@ -5,10 +5,9 @@ import logging
 from typing import ClassVar
 
 from celery import Task
-from sqlalchemy.exc import DBAPIError
 
 from price_tracker.application.price_collector import CollectionResult
-from price_tracker.domain.exceptions import PriceProviderError
+from price_tracker.domain.exceptions import PriceBufferError, PriceProviderError
 from price_tracker.domain.ticker import Ticker
 from price_tracker.worker.price_collection_job import PriceCollectionJob
 
@@ -23,12 +22,9 @@ class CollectPriceTask(Task):  # type: ignore[type-arg]
     max_retries = 2
     default_retry_delay = 10
 
-    # DBAPIError целиком: пока PostgreSQL запускается, драйвер отвечает именно этим
-    # общим классом. OSError означает, что до базы не удалось достучаться по сети.
     RETRYABLE_ERRORS: ClassVar[tuple[type[Exception], ...]] = (
         PriceProviderError,
-        DBAPIError,
-        OSError,
+        PriceBufferError,
     )
 
     def __init__(self, job: PriceCollectionJob) -> None:
@@ -45,11 +41,9 @@ class CollectPriceTask(Task):  # type: ignore[type-arg]
 
     def _log(self, result: CollectionResult) -> None:
         record = result.record
-        if result.is_saved:
+        if result.is_buffered:
             self._logger.info(
-                "Сохранена цена %s: %s на момент %s", record.ticker, record.price, record.timestamp
+                "Собрана цена %s: %s на момент %s", record.ticker, record.price, record.timestamp
             )
         else:
-            self._logger.warning(
-                "Запись цены %s пропущена: за эту минуту она уже есть", record.ticker
-            )
+            self._logger.warning("Цена %s пропущена: за эту минуту она уже собрана", record.ticker)

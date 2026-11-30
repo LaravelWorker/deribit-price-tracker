@@ -1,13 +1,20 @@
-"""Подменные реализации интерфейсов для unit-тестов."""
+"""Подменные реализации интерфейсов для тестов."""
 
 from collections.abc import Sequence
 from decimal import Decimal
 
-from price_tracker.application.interfaces import Clock, PriceProvider, PriceRepository
+from price_tracker.application.interfaces import (
+    Clock,
+    PriceBuffer,
+    PriceProvider,
+    PriceRepository,
+    PriceStorage,
+)
 from price_tracker.application.pagination import Pagination
+from price_tracker.domain.collected_price import CollectedPrice
 from price_tracker.domain.collection_minute import CollectionMinute
 from price_tracker.domain.date_range import DateRange
-from price_tracker.domain.exceptions import PriceProviderError
+from price_tracker.domain.exceptions import PriceProviderError, PriceStorageError
 from price_tracker.domain.price_record import PriceRecord
 from price_tracker.domain.ticker import Ticker
 
@@ -34,20 +41,57 @@ class FakePriceProvider(PriceProvider):
         return self._records[ticker]
 
 
+class InMemoryPriceBuffer(PriceBuffer):
+    """Хранит цены в словаре и соблюдает контракт буфера."""
+
+    def __init__(self, prices: Sequence[CollectedPrice] = ()) -> None:
+        self._prices = {self._key(price): price for price in prices}
+
+    async def add(self, price: CollectedPrice) -> bool:
+        if self._key(price) in self._prices:
+            return False
+        self._prices[self._key(price)] = price
+        return True
+
+    async def get_all(self) -> Sequence[CollectedPrice]:
+        return list(self._prices.values())
+
+    async def remove(self, prices: Sequence[CollectedPrice]) -> None:
+        for price in prices:
+            self._prices.pop(self._key(price), None)
+
+    @staticmethod
+    def _key(price: CollectedPrice) -> tuple[Ticker, CollectionMinute]:
+        return price.record.ticker, price.minute
+
+
+class FakePriceStorage(PriceStorage):
+    """Хранит цены в списке; может изображать недоступную базу."""
+
+    def __init__(self) -> None:
+        self.is_available = True
+        self.prices: list[CollectedPrice] = []
+        self.batch_sizes: list[int] = []
+
+    async def save(self, prices: Sequence[CollectedPrice]) -> int:
+        if not self.is_available:
+            raise PriceStorageError("база недоступна")
+        self.batch_sizes.append(len(prices))
+        taken = {(price.record.ticker, price.minute) for price in self.prices}
+        new = [price for price in prices if (price.record.ticker, price.minute) not in taken]
+        self.prices.extend(new)
+        return len(new)
+
+
 class InMemoryPriceRepository(PriceRepository):
     """Хранит цены в списке и соблюдает контракт репозитория."""
 
     def __init__(self, records: Sequence[PriceRecord] = ()) -> None:
         self.records = list(records)
-        self._collected: set[tuple[Ticker, CollectionMinute]] = set()
 
-    async def add(self, record: PriceRecord, minute: CollectionMinute) -> bool:
-        key = (record.ticker, minute)
-        if key in self._collected:
-            return False
-        self._collected.add(key)
-        self.records.append(record)
-        return True
+    async def add_many(self, prices: Sequence[CollectedPrice]) -> int:
+        self.records.extend(price.record for price in prices)
+        return len(prices)
 
     async def get_all(self, ticker: Ticker, pagination: Pagination) -> Sequence[PriceRecord]:
         return self._paginate(self._select(ticker), pagination)
@@ -87,3 +131,8 @@ class PriceRecordFactory:
     @staticmethod
     def eth(timestamp: int, price: str = "1653.21") -> PriceRecord:
         return PriceRecord(Ticker.ETH_USD, Decimal(price), timestamp)
+
+    @staticmethod
+    def collected(record: PriceRecord) -> CollectedPrice:
+        """Собранная цена так, будто часы сборщика совпадают с часами биржи."""
+        return CollectedPrice(record, CollectionMinute.containing(record.timestamp))

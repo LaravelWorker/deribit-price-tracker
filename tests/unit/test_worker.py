@@ -4,15 +4,21 @@ import pytest
 from celery import Celery
 from celery.exceptions import Retry
 from pydantic import SecretStr
-from sqlalchemy.exc import DBAPIError
 
 from price_tracker.application.price_collector import CollectionResult
+from price_tracker.application.price_saver import SavingResult
 from price_tracker.config import Settings
-from price_tracker.domain.exceptions import PriceProviderError
+from price_tracker.domain.exceptions import (
+    PriceBufferError,
+    PriceProviderError,
+    PriceStorageError,
+)
 from price_tracker.domain.ticker import Ticker
 from price_tracker.worker.celery_app import CeleryFactory
 from price_tracker.worker.collect_price_task import CollectPriceTask
 from price_tracker.worker.price_collection_job import PriceCollectionJob
+from price_tracker.worker.price_saving_job import PriceSavingJob
+from price_tracker.worker.save_prices_task import SavePricesTask
 from tests.fakes import PriceRecordFactory
 
 
@@ -30,8 +36,18 @@ def job() -> AsyncMock:
     return mock
 
 
+@pytest.fixture
+def saving_job() -> AsyncMock:
+    mock: AsyncMock = create_autospec(PriceSavingJob, instance=True)
+    return mock
+
+
 def test_schedule_collects_every_ticker_each_minute(celery_app: Celery) -> None:
-    entries = list(celery_app.conf.beat_schedule.values())
+    entries = [
+        entry
+        for entry in celery_app.conf.beat_schedule.values()
+        if entry["task"] == CollectPriceTask.name
+    ]
 
     assert {entry["args"] for entry in entries} == {("btc_usd",), ("eth_usd",)}
     for entry in entries:
@@ -41,19 +57,33 @@ def test_schedule_collects_every_ticker_each_minute(celery_app: Celery) -> None:
     assert celery_app.conf.task_time_limit < 60
 
 
+def test_schedule_saves_prices_several_times_a_minute(celery_app: Celery) -> None:
+    entry = celery_app.conf.beat_schedule["save-prices"]
+
+    assert entry["task"] in celery_app.tasks
+    assert entry["schedule"].total_seconds() == 10
+    assert entry["options"]["expires"] == 10
+
+
+def test_collection_does_not_need_database(celery_app: Celery) -> None:
+    """Сбор повторяется при сбое биржи или буфера, а ошибки базы до него не доходят."""
+    assert set(CollectPriceTask.RETRYABLE_ERRORS) == {PriceProviderError, PriceBufferError}
+    assert PriceStorageError not in CollectPriceTask.RETRYABLE_ERRORS
+
+
 def test_task_collects_requested_ticker(job: AsyncMock) -> None:
-    job.execute.return_value = CollectionResult(PriceRecordFactory.eth(100), is_saved=True)
+    job.execute.return_value = CollectionResult(PriceRecordFactory.eth(100), is_buffered=True)
 
     CollectPriceTask(job).run("eth_usd")
 
     job.execute.assert_awaited_once_with(Ticker.ETH_USD)
 
 
-@pytest.mark.parametrize(("is_saved", "message"), [(True, "Сохранена"), (False, "пропущена")])
-def test_log_tells_whether_price_was_saved(
-    job: AsyncMock, caplog: pytest.LogCaptureFixture, is_saved: bool, message: str
+@pytest.mark.parametrize(("is_buffered", "message"), [(True, "Собрана"), (False, "пропущена")])
+def test_log_tells_whether_price_was_buffered(
+    job: AsyncMock, caplog: pytest.LogCaptureFixture, is_buffered: bool, message: str
 ) -> None:
-    job.execute.return_value = CollectionResult(PriceRecordFactory.btc(100), is_saved)
+    job.execute.return_value = CollectionResult(PriceRecordFactory.btc(100), is_buffered)
 
     with caplog.at_level("INFO"):
         CollectPriceTask(job).run("btc_usd")
@@ -61,14 +91,7 @@ def test_log_tells_whether_price_was_saved(
     assert message in caplog.text
 
 
-@pytest.mark.parametrize(
-    "error",
-    [
-        PriceProviderError("сбой"),
-        ConnectionRefusedError(),
-        DBAPIError(None, None, Exception("the database system is starting up")),
-    ],
-)
+@pytest.mark.parametrize("error", [PriceProviderError("сбой"), PriceBufferError("сбой")])
 def test_temporary_error_schedules_retry(
     job: AsyncMock, error: Exception, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -98,15 +121,15 @@ def test_failing_task_is_attempted_three_times_then_fails(job: AsyncMock) -> Non
 
 
 def test_task_succeeds_when_retry_succeeds(job: AsyncMock) -> None:
-    result = CollectionResult(PriceRecordFactory.btc(100), is_saved=True)
-    job.execute.side_effect = [PriceProviderError("сбой"), result]
+    collected = CollectionResult(PriceRecordFactory.btc(100), is_buffered=True)
+    job.execute.side_effect = [PriceProviderError("сбой"), collected]
     task = CollectPriceTask(job)
     Celery("test").register_task(task)
 
-    task_result = task.apply(args=("btc_usd",))
+    result = task.apply(args=("btc_usd",))
 
     assert job.execute.await_count == 2
-    assert task_result.successful()
+    assert result.successful()
 
 
 def test_unexpected_error_is_not_retried(job: AsyncMock) -> None:
@@ -114,3 +137,37 @@ def test_unexpected_error_is_not_retried(job: AsyncMock) -> None:
 
     with pytest.raises(ZeroDivisionError):
         CollectPriceTask(job).run("btc_usd")
+
+
+def test_unavailable_database_is_not_a_task_failure(
+    saving_job: AsyncMock, caplog: pytest.LogCaptureFixture
+) -> None:
+    saving_job.execute.side_effect = PriceStorageError("база недоступна")
+
+    SavePricesTask(saving_job).run()
+
+    assert "Цены остаются в буфере: база недоступна" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("result", "messages"),
+    [
+        (SavingResult(saved=2, skipped=0), ["Записано цен: 2"]),
+        (SavingResult(saved=1, skipped=3), ["Записано цен: 1", "Пропущено лишних цен: 3"]),
+        (SavingResult(saved=0, skipped=0), []),
+    ],
+)
+def test_saving_log(
+    saving_job: AsyncMock,
+    caplog: pytest.LogCaptureFixture,
+    result: SavingResult,
+    messages: list[str],
+) -> None:
+    saving_job.execute.return_value = result
+
+    with caplog.at_level("INFO", logger="price_tracker"):
+        SavePricesTask(saving_job).run()
+
+    assert [
+        record.getMessage() for record in caplog.records if record.name.startswith("price_tracker")
+    ] == messages

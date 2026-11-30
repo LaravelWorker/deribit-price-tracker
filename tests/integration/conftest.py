@@ -1,20 +1,22 @@
-"""Общие фикстуры интеграционных тестов: настоящий PostgreSQL из TEST_DATABASE_URL."""
+"""Общие фикстуры интеграционных тестов: настоящие PostgreSQL и Redis."""
 
 import os
 from collections.abc import AsyncIterator
 
 import pytest
 from pydantic import SecretStr
+from redis.asyncio import Redis
 from sqlalchemy import delete, make_url
 
 from price_tracker.config import Settings
+from price_tracker.infrastructure.buffer.price_buffer import RedisPriceBuffer
 from price_tracker.infrastructure.database.database import Database
 from price_tracker.infrastructure.database.models import PriceModel
 
 
 @pytest.fixture
 def settings() -> Settings:
-    """Настройки приложения, указывающие на тестовую базу."""
+    """Настройки приложения, указывающие на тестовые базу и Redis."""
     url = make_url(os.environ["TEST_DATABASE_URL"])
     return Settings(
         postgres_host=url.host or "localhost",
@@ -22,6 +24,7 @@ def settings() -> Settings:
         postgres_user=url.username or "",
         postgres_password=SecretStr(url.password or ""),
         postgres_db=url.database or "",
+        price_buffer_url=os.environ["TEST_REDIS_URL"],
     )
 
 
@@ -37,3 +40,17 @@ async def database(settings: Settings) -> AsyncIterator[Database]:
             await session.execute(delete(PriceModel))
     finally:
         await database.dispose()
+
+
+@pytest.fixture
+async def redis(settings: Settings) -> AsyncIterator[Redis]:
+    """Redis без буфера цен; после теста буфер удаляется снова."""
+    async with Redis.from_url(settings.price_buffer_url, decode_responses=True) as client:
+        await client.delete(RedisPriceBuffer.KEY)
+        yield client
+        await client.delete(RedisPriceBuffer.KEY)
+
+
+@pytest.fixture
+def buffer(redis: Redis) -> RedisPriceBuffer:
+    return RedisPriceBuffer(redis)

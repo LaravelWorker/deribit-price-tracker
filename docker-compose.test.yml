@@ -1,4 +1,4 @@
-# Отдельный стек для тестов: своя база в памяти, рабочие данные не затрагиваются.
+# Отдельный стек для тестов: свои база и Redis в памяти, рабочие данные не затрагиваются.
 name: deribit-price-tracker-test
 
 services:
@@ -17,6 +17,15 @@ services:
       timeout: 3s
       retries: 15
 
+  redis-test:
+    image: redis:8-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
   tests:
     build:
       context: .
@@ -27,8 +36,11 @@ services:
       POSTGRES_PASSWORD: test
       POSTGRES_DB: test
       TEST_DATABASE_URL: postgresql+asyncpg://test:test@db-test:5432/test
+      TEST_REDIS_URL: redis://redis-test:6379/0
     # Аргументы после имени сервиса передаются в pytest.
     entrypoint: ["sh", "-c", "alembic upgrade head && alembic check && exec pytest \"$$@\"", "--"]
     depends_on:
       db-test:
+        condition: service_healthy
+      redis-test:
         condition: service_healthy

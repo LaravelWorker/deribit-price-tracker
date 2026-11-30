@@ -6,8 +6,7 @@ from price_tracker.application.interfaces import Clock
 from price_tracker.application.price_collector import CollectionResult, PriceCollector
 from price_tracker.config import Settings
 from price_tracker.domain.ticker import Ticker
-from price_tracker.infrastructure.database.database import Database
-from price_tracker.infrastructure.database.price_repository import SqlAlchemyPriceRepository
+from price_tracker.infrastructure.buffer.price_buffer import RedisPriceBuffer
 from price_tracker.infrastructure.deribit.client import DeribitClient
 
 
@@ -23,19 +22,15 @@ class PriceCollectionJob:
         self._clock = clock
 
     async def execute(self, ticker: Ticker) -> CollectionResult:
-        """Забрать цену с биржи и сохранить её."""
-        database = Database(self._settings.database_url)
+        """Забрать цену с биржи и положить её в буфер."""
         timeout = aiohttp.ClientTimeout(total=self._settings.deribit_timeout_seconds)
-        try:
-            async with (
-                aiohttp.ClientSession(timeout=timeout) as http_session,
-                database.session() as database_session,
-            ):
-                collector = PriceCollector(
-                    provider=DeribitClient(http_session, self._settings.deribit_api_url),
-                    repository=SqlAlchemyPriceRepository(database_session),
-                    clock=self._clock,
-                )
-                return await collector.collect(ticker)
-        finally:
-            await database.dispose()
+        async with (
+            aiohttp.ClientSession(timeout=timeout) as http_session,
+            RedisPriceBuffer.open(self._settings.price_buffer_url) as buffer,
+        ):
+            collector = PriceCollector(
+                provider=DeribitClient(http_session, self._settings.deribit_api_url),
+                buffer=buffer,
+                clock=self._clock,
+            )
+            return await collector.collect(ticker)

@@ -11,6 +11,7 @@ x-app: &app
     POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?задайте в .env}
     POSTGRES_DB: ${POSTGRES_DB:?задайте в .env}
     CELERY_BROKER_URL: redis://redis:6379/0
+    PRICE_BUFFER_URL: redis://redis:6379/1
     # Без значения: берутся из .env, если заданы там, иначе действуют умолчания из Settings.
     DERIBIT_API_URL:
     DERIBIT_TIMEOUT_SECONDS:
@@ -35,8 +36,10 @@ services:
 
   redis:
     image: redis:8-alpine
-    # Очередь живёт меньше минуты, сохранять её на диск незачем.
-    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    # Журнал на диске: в буфере лежат цены, ещё не записанные в базу.
+    command: ["redis-server", "--appendonly", "yes", "--save", ""]
+    volumes:
+      - redis-data:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -68,10 +71,9 @@ services:
 
   worker:
     <<: *app
-    command: ["python", "-m", "price_tracker.worker", "worker", "--loglevel=INFO", "--concurrency=2"]
+    command: ["python", "-m", "price_tracker.worker", "worker", "--loglevel=INFO", "--concurrency=3"]
+    # Базу не ждёт: пока её нет, цены собираются в буфер.
     depends_on:
-      migrate:
-        condition: service_completed_successfully
       redis:
         condition: service_healthy
     restart: unless-stopped
@@ -87,3 +89,4 @@ services:
 
 volumes:
   db-data:
+  redis-data:

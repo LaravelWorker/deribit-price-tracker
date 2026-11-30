@@ -7,9 +7,8 @@ from fastapi.testclient import TestClient
 
 from price_tracker.api.app import ApplicationFactory
 from price_tracker.config import Settings
-from price_tracker.domain.collection_minute import CollectionMinute
 from price_tracker.infrastructure.database.database import Database
-from price_tracker.infrastructure.database.price_repository import SqlAlchemyPriceRepository
+from price_tracker.infrastructure.database.price_storage import PostgresPriceStorage
 from tests.fakes import PriceRecordFactory
 
 pytestmark = [
@@ -22,11 +21,9 @@ pytestmark = [
 async def saved_timestamps(database: Database) -> list[int]:
     """Сохранить три цены btc_usd и вернуть их время по возрастанию."""
     timestamps = [1_795_996_800, 1_795_996_860, 1_795_996_920]
-    async with database.session() as session:
-        repository = SqlAlchemyPriceRepository(session)
-        for timestamp in reversed(timestamps):
-            record = PriceRecordFactory.btc(timestamp, "59295.63")
-            await repository.add(record, CollectionMinute.containing(timestamp))
+    records = [PriceRecordFactory.btc(timestamp, "59295.63") for timestamp in timestamps]
+    prices = [PriceRecordFactory.collected(record) for record in records]
+    await PostgresPriceStorage(database).save(prices[::-1])
     return timestamps
 
 

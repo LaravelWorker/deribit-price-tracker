@@ -15,15 +15,19 @@ class Database:
     не дольше цикла, в котором используется.
     """
 
-    # По умолчанию asyncpg ждёт соединения 60 секунд. Это дольше предела задачи Celery:
-    # при зависшей базе её принудительно завершали бы раньше, чем она успела бы повториться.
+    # По умолчанию asyncpg ждёт соединения 60 секунд, а ответа на запрос — бесконечно.
+    # С пределами зависшая база даёт понятную ошибку, а не занимает процесс.
     CONNECT_TIMEOUT_SECONDS: ClassVar[float] = 10.0
+    COMMAND_TIMEOUT_SECONDS: ClassVar[float] = 10.0
 
     def __init__(self, url: URL) -> None:
         self._engine = create_async_engine(
             url,
             pool_pre_ping=True,
-            connect_args={"timeout": self.CONNECT_TIMEOUT_SECONDS},
+            connect_args={
+                "timeout": self.CONNECT_TIMEOUT_SECONDS,
+                "command_timeout": self.COMMAND_TIMEOUT_SECONDS,
+            },
         )
         self._session_factory = async_sessionmaker(self._engine, expire_on_commit=False)
 
